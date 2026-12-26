@@ -62,7 +62,9 @@ if ($Trial -eq "" -and $inUse -and $inUse -ne "none" -and (Test-Path $inUse) -an
     Write-Host "If you go on, RSR200_CONFIG points to $rsrRoot\config from now on, and the RSR200 drivers"
     Write-Host "in the programs named in $Config are replaced. The settings file is copied unless one is there."
     Write-Host "To build without changing anything: build-all.cmd -Trial <folder>"
-    if ((Read-Host "Go on? (y/n)") -notmatch "^(y|yes|j|ja)$") { Write-Host "Nothing was built."; exit 1 }
+    # In quotes: without any input Read-Host gives nothing at all, and that must count as a no
+    $answer = "$(Read-Host 'Go on? (y/n)')".Trim()
+    if ($answer -match "^(y|yes|j|ja)$") { Write-Host "Going on." } else { Write-Host "Nothing was built."; exit 1 }
 }
 $ftdiDefault = Join-Path $rsrRoot "bin\FTD3XXWU.dll"
 if ($Trial -ne "") {
