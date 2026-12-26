@@ -1,9 +1,30 @@
 # Changelog
 
-Versions follow [Semantic Versioning](https://semver.org). The version is set in
-`CMakeLists.txt` (`project(... VERSION ...)`) and `src/Version.hpp`.
+Versions follow [Semantic Versioning](https://semver.org). The version is in `driver/src/Version.hpp`.
 
-## 1.2.0 - 2026-12-17
+## 1.3.0 - not released yet
+
+* **Antenna supply is kept for each input.** HF1 and VHF share one control unit in the RSR200.
+  Until now +12 V or an RLA4 set for HF1 stayed on when you changed to VHF, so the supply reached
+  whatever was connected there. Now each input has a setting of its own.
+* **The input follows the frequency:** VHF from 66 MHz, below it HF1 (or HF2 if you picked it
+  last). Picking an input by hand turns it off, antenna **Auto** in the program turns it on again
+  (`auto_input`, `auto_hf`). An input given in `rsr200.conf` or the device string still counts.
+* **RAP2**, the preselector for VHF (`ant1=rap2`, `rap2_filter=auto|bypass`). Its values were read
+  off what Reuter's ExtIO sends; not tried with a real RAP2.
+* **GPS clock in plain figures:** how far the clock is off, in ppb and in Hz at the present
+  frequency, whether it is regulated, being measured or without a fix, and how much it wandered.
+* **Search the network** in the panel finds an RSR200 on LAN without typing an address.
+* **rsr200_server:** two programs at once, each with its own sample rate and digital gain; the second gets
+  channel 2 or a copy of channel 1 (`port2_mode`), and the mode goes back when it leaves.
+* **The panel speaks German** when the browser or Windows does.
+* A lost LAN connection no longer ends the radio program on Linux and macOS. If FTDI's library has
+  a fault, the log says which. Both with help from [matthart's fork](https://github.com/matthart/RSR200-Toolkit).
+* The folders of this repository have changed: `driver`, `plugins`, `apps`. How to update:
+  [docs/install.md](docs/install.md#coming-from-an-earlier-version).
+* Tested against a simulated RSR200. Not tried with a real one: RAP2, LAN.
+
+## 1.2.0 - 2026-12-17 (source only, no release)
 
 * **New names:** `rsr200_tcp.exe` is now `rsr200_server.exe` (its own section in
   `rsr200.conf` is `[rsr200_server]`), and the panel app is `rsr200_control.exe`
@@ -85,7 +106,7 @@ Versions follow [Semantic Versioning](https://semver.org). The version is set in
 * Once a control tool picks the input or diversity, `rsr200_server` no longer
   switches HF1/VHF by frequency (`auto_input=true` turns that back on).
 
-## 1.1.1 - 2026-12-16
+## 1.1.1 - 2026-12-16 (source only, no release)
 
 * FoxSDR script: no longer sets the user's `SOAPY_SDR_PLUGIN_PATH`, which made
   every SoapySDR program load the driver and broke WavViewDX's own `rsr200`

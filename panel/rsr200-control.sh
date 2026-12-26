@@ -5,6 +5,7 @@
 #   rsr200-control.sh [port]        (default port 55590)
 PORT="${1:-55590}"
 URL="http://127.0.0.1:${PORT}/"
+if [ "$(uname)" = Darwin ]; then exec open "$URL"; fi # the usual browser
 for b in chromium chromium-browser google-chrome google-chrome-stable microsoft-edge microsoft-edge-stable brave-browser; do
     if command -v "$b" >/dev/null 2>&1; then
         exec "$b" --app="$URL" --window-size=420,820 >/dev/null 2>&1
