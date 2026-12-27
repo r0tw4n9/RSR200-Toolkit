@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). The version is in `driver/src/Version.hpp`.
 
-## 1.3.0 - not released yet
+## 1.3.0 - 2026-12-27
 
 * **Antenna supply is kept for each input.** HF1 and VHF share one control unit in the RSR200.
   Until now +12 V or an RLA4 set for HF1 stayed on when you changed to VHF, so the supply reached
@@ -22,7 +22,9 @@ Versions follow [Semantic Versioning](https://semver.org). The version is in `dr
   a fault, the log says which. Both with help from [matthart's fork](https://github.com/matthart/RSR200-Toolkit).
 * The folders of this repository have changed: `driver`, `plugins`, `apps`. How to update:
   [docs/install.md](docs/install.md#coming-from-an-earlier-version).
-* Tested against a simulated RSR200. Not tried with a real one: RAP2, LAN.
+* Tried with a real RSR200 over USB: the antenna supply when changing between HF1 and VHF, and the
+  driver in OnAir. The rest was tested against a simulated RSR200; RAP2 and LAN were never tried
+  with real devices.
 
 ## 1.2.0 - 2026-12-17 (source only, no release)
 
