@@ -136,6 +136,7 @@ fieldset:disabled .pad{cursor:not-allowed}
 .chip.on{background:var(--bad);color:#1a0705}
 .chip.rec{border:0;cursor:pointer;font-family:inherit;height:auto;line-height:1.4}
 .chip.rec.on{background:#e5483d;color:#fff}
+.chip.gps{border:0;cursor:pointer;font-family:inherit;height:auto;line-height:1.4}.chip.gps.good{color:var(--ok)}.chip.gps.warn{background:#c98a1a;color:#111}
 .grid2.dual{align-items:start}
 .dualcol{gap:10px;min-width:0}
 .note.bad{color:#ff8a7a}
@@ -198,6 +199,18 @@ function connect() {
     setTimeout(connect, 2000);
   };
   ws.onerror = () => {};
+}
+// LAN search results: "address serial firmware free|busy|..." or "none"
+function lanFoundHtml() {
+  const v = K.lan_found || '';
+  if (!v) return '';
+  if (v === 'none') return '<span class="note">No RSR200 answered on this network. Is it on and on the same network? An RSR200 that a program is using does not answer.</span>';
+  return v.split('|').map(e => {
+    const [addr, sn, fw, st] = e.split(' ');
+    return st === 'free'
+      ? '<div class="row ctl"><span style="flex-grow:1;font-size:12px">RSR200 S/N ' + esc(String(sn).padStart(4, '0')) + ' <span class="mono">' + esc(addr) + '</span> · fw ' + esc(fw) + '</span><button class="small" data-act="lanPick" data-v="' + esc(addr) + '">Use</button></div>'
+      : '<div class="row ctl"><span style="flex-grow:1;font-size:12px;color:var(--muted)"><span class="mono">' + esc(addr) + '</span>: busy, or not an RSR200</span></div>';
+  }).join('');
 }
 function send(line) { if (ws && wsOpen) ws.send(line); }
 const pending = [];   // callbacks for ok / error, in order
@@ -283,7 +296,8 @@ setInterval(() => {
 setInterval(() => {
   if (conn === 'offline') return;
   const push = (a, v) => { if (v !== '' && v !== undefined && isFinite(Number(v))) { a.push(Number(v)); if (a.length > 180) a.shift(); } };
-  push(hist.temp, K.temperature); push(hist.gps, K.gps_correction); push(hist.level, K.level);
+  if (K.gps_state === 'settling') hist.gps.length = 0; // a new scale follows
+  push(hist.temp, K.temperature); push(hist.gps, K.gps_ppb); push(hist.level, K.level);
 }, 10000);
 
 // ---------------------------------------------------------------- helpers
@@ -322,8 +336,8 @@ function toast(text, info) {
 // ---------------------------------------------------------------- texts
 const COMBOS = {
   parallel: ['Parallel', 'Par', 'Parallel: one antenna, both ADCs', 'Both ADCs sample the same input (HF1, or VHF) and the results are added. The noise of the two ADCs partly cancels, about 2 dB better signal-to-noise. HF2 is not used.', 'Best everyday choice with one antenna. This is what the HF1 and VHF tabs use.'],
-  serial_lower: ['Serial low', 'SerL', 'Serial lower: one antenna, ADCs take turns', 'The two ADCs sample the same input one after the other (interleaved), so together they sample twice as fast. That damps signals folding in from the neighbouring Nyquist zone below, the mirror images.', 'Use when you listen just above a multiple of half the ADC clock (60 MHz at 120 MHz), or on VHF, and see mirror signals.'],
-  serial_upper: ['Serial up', 'SerU', 'Serial upper: one antenna, ADCs take turns', 'Like Serial lower, but it damps the neighbouring Nyquist zone above instead.', 'Use when you listen just below a multiple of half the ADC clock and see mirror signals.'],
+  serial_lower: ['Serial low', 'SerL', 'Serial lower: one antenna, ADCs take turns', 'The two ADCs sample the same input one after the other (interleaved), so together they sample twice as fast. Serial lower keeps the lower half of that wider band and damps the mirror images from the zone above it by about 30 dB.', 'Use on VHF when you see mirror signals, for example 4 m (70 MHz) at a 160 MHz clock: it damps FM broadcast folding down from 80 to 160 MHz. Helps less within about 10 % of a zone edge.'],
+  serial_upper: ['Serial up', 'SerU', 'Serial upper: one antenna, ADCs take turns', 'Like Serial lower, but it keeps the upper half and damps the mirror images from the zone below.', 'Use for example for 60 to 70 MHz at a 120 MHz clock (zone 2), where it damps the mirrors from 50 to 60 MHz.'],
   diversity: ['Diversity', 'Div', 'Diversity: two antennas', 'HF1 and HF2 each go to their own ADC. HF2 is shifted in phase and level and then added to HF1, so an interferer that reaches both antennas can be cancelled, or a wanted signal added up.', 'Use with two antennas a few metres or more apart, for local noise (power line, switching supplies).'],
   separate: ['CH2 alone', 'Sep', 'CH2 alone: HF2 only', 'Only channel 2, the HF2 input, goes to the program. HF1 is idle.', 'The same as the HF2 tab.'],
   dual: ['Two receivers', 'Dual', 'Two receivers: CH1 and CH2 on their own', 'Each ADC is a receiver of its own, with its own antenna, attenuator and frequency. The program gets two streams: SDRangel two SoapySDR channels, rsr200_server a second port for channel 2.', 'Use to watch two bands at once, e.g. 40 m on HF1 and 20 m on HF2.'],
@@ -332,7 +346,10 @@ const COMBOS = {
 const comboKeys = () => Object.keys(COMBOS).filter((m) => m !== 'dual' || K.dual_streams === 'true' || K.dsp_mode === 'dual');
 const TABS = [['vhf', 'VHF', '66–250'], ['hf1', 'HF1', '0–66'], ['hf2', 'HF2', '0–66'], ['both', 'HF1+2', 'Combine'], ['rx', 'Receiver', 'Info']];
 const TABNAME = { vhf: 'VHF', hf1: 'HF1', hf2: 'HF2', both: 'HF1+2', rx: 'Receiver' };
-const SUPPLY = { off: 'no supply', '12v': '+12 V', rla4: 'RLA4' };
+const SUPPLY = { off: 'no supply', '12v': '+12 V', rla4: 'RLA4', rap2: 'RAP2' };
+// What control unit c can feed; the RAP2 preselector belongs in front of VHF.
+const supplies = (c, vhf) => [['off', 'Off'], ['12v', '+12 V'], ['rla4', 'RLA4']].concat(vhf && c === '1' && K.rap2_filter !== undefined ? [['rap2', 'RAP2']] : []);
+const rap2Row = () => '<div class="col"><span class="cap">RAP2 filter</span><div class="seg" style="grid-template-columns:repeat(2,1fr)">' + [['auto', 'Automatic'], ['bypass', 'Bypass']].map(([v, l]) => '<button class="ctl' + ((K.rap2_filter || 'auto') === v ? ' on' : '') + '" data-act="set" data-k="rap2_filter" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
 
 // ---------------------------------------------------------------- warnings
 // Temperature (FPGA, thresholds in the Settings sub-tab), GPS clock correction
@@ -350,7 +367,7 @@ function alerts() {
   const gpsBad = K.gps_control === 'true' && has('gps_locked') && K.gps_locked !== 'true';
   if (!gpsBad) gpsBadSince = 0; else if (!gpsBadSince) gpsBadSince = Date.now();
   if (ui.gpsWarn && gpsBad && Date.now() - gpsBadSince > 60000)
-    out.push({ lvl: 'warm', title: 'No GPS clock correction', text: 'The receiver gets no valid GPS value (−4096 Hz): check the GPS antenna. The clock runs free, so frequencies can be off by a few Hz.' });
+    out.push({ lvl: 'warm', title: 'No GPS clock correction', text: 'The receiver gets no valid GPS value: check the GPS antenna. The clock runs free, typically a few ppm off (a few Hz at 1 MHz, a few hundred Hz on VHF).' });
   if (ui.ovWarn) {
     const now = Date.now(), ch = [1, 2].filter((c) => K['overload' + c] === 'true' || now - ovAt[c] < 5000);
     if (ch.length) out.push({ lvl: 'hot', title: 'ADC overload ' + ch.map((c) => 'CH' + c).join(' + '), text: 'The signal is too strong for the ADC, which distorts everything on the band: lower the ATT' + (K.vhf_preamp === 'true' ? ', switch off the VHF preamp' : '') + ', or turn on the auto attenuator (Receiver > Settings).' });
@@ -382,7 +399,7 @@ async function checkUpdate() {
   const current = K.driver_version || hostVersion;
   if (!current) { setTimeout(checkUpdate, 15000); return; }
   try {
-    const r = await fetch('https://api.github.com/repos/r0tw4n9/SoapyRSR200/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+    const r = await fetch('https://api.github.com/repos/r0tw4n9/RSR200-Toolkit/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
     if (r.ok) {
       const j = await r.json();
       update = j.tag_name && newer(j.tag_name, current) ? { version: j.tag_name.replace(/^v/i, ''), current: current, url: j.html_url } : null;
@@ -466,11 +483,12 @@ function singleTab(t) {
   let h = '';
   if (!active && conn !== 'offline') h += '<div class="card"><span class="note">The receiver is on ' + TABNAME[rxTab()] + (rxTab() === 'both' ? ' (' + COMBOS[K.dsp_mode][0] + ')' : '') + '. </span><button class="btn primary ctl" data-act="use" data-v="' + t + '">Switch to ' + TABNAME[t] + '</button></div>';
   if (t !== 'hf2' && (K.dsp_mode === 'serial_lower' || K.dsp_mode === 'serial_upper')) h += '<span class="note">' + COMBOS[K.dsp_mode][0] + ' is on (HF1+2 tab).</span>';
-  h += '<div class="col"><span class="cap">' + TABNAME[t] + ' antenna supply' + (c === '1' ? ' (control unit 1)' : ' (control unit 2)') + '</span><div class="seg" style="grid-template-columns:repeat(3,1fr)">'
-    + [['off', 'Off'], ['12v', '+12 V'], ['rla4', 'RLA4']].map(([v, l]) => '<button class="ctl' + (a === v ? ' on' : '') + '" aria-pressed="' + (a === v) + '" data-act="set" data-k="ant' + c + '" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
+  h += '<div class="col"><span class="cap">' + TABNAME[t] + ' antenna supply' + (c === '1' ? ' (control unit 1)' : ' (control unit 2)') + '</span><div class="seg" style="grid-template-columns:repeat(' + supplies(c, t === 'vhf').length + ',1fr)">'
+    + supplies(c, t === 'vhf').map(([v, l]) => '<button class="ctl' + (a === v ? ' on' : '') + '" aria-pressed="' + (a === v) + '" data-act="set" data-k="ant' + c + '" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
   const parts = [h];
   h = '';
   if (a === 'rla4') parts.push(dirPicker(c));
+  if (a === 'rap2' && t === 'vhf') parts.push(rap2Row());
   if (t === 'vhf') h += '<label class="card check ctl" style="flex-direction:row;font-size:13px">VHF preamp, about +24 dB<input type="checkbox" data-check="vhf_preamp" ' + (K.vhf_preamp === 'true' ? 'checked' : '') + '></label>';
   h += '<div class="col"><div class="between"><label for="att' + c + '" class="cap">Attenuator</label><span class="mono" style="font-size:14px" id="attv' + c + '">' + signed(att) + ' dB</span></div>'
     + '<input id="att' + c + '" class="ctl" type="range" min="-28" max="7" step="1" value="' + att + '" data-range="gain' + c + '" data-label="attv' + c + '"></div>';
@@ -496,6 +514,16 @@ function bothTab() {
   return ui.view === 'strip' ? [h, dv[0] + dv[2], dv[1]] : [h + dv[0], dv[1], dv[2]];
 }
 
+// rsr200_server: the rate a port delivers, its digital gain, and whether its client keeps up
+function portRate(c) {
+  const n = c === '1' ? '' : '2', r = K['rate' + n], dg = K['digital_gain_db' + n];
+  let t = r ? msps(r) + (K['resampling' + n] === 'true' && Math.abs(num(r, 0) - num(K.rate_actual, 0)) > 0.05 * num(r, 1) ? ', filtered from ' + msps(K.rate_actual) : '') : 'rate not set yet';
+  if (dg !== undefined && dg !== '') t += ' · digital gain ' + num(dg, 0).toFixed(1) + ' dB' + (K['digital_gain' + n] === 'auto' ? ' (auto)' : '');
+  if (K['lagging' + n] === 'true') t += ' · too slow, samples dropped';
+  return esc(t);
+}
+const PORT2_STATES = { channel2: 'channel 2', copy: 'copy of channel 1', off: 'off' };
+
 // One receiver of "Two receivers": input, frequency, supply, direction, ATT, level
 function dualCol(c) {
   const a = K['ant' + c] || 'off', att = num(K['gain' + c], 0), f = c === '1' ? K.frequency : K.frequency2;
@@ -504,9 +532,11 @@ function dualCol(c) {
   const client = c === '1' ? K.client : K.client2;
   let h = '<div class="card dualcol"><div class="between"><b>CH' + c + '</b><span class="mono" style="font-size:15px;color:var(--acc)">' + mhz(f, 4) + '</span></div>';
   if (has('listen2')) h += '<span class="note">' + (client ? 'tuned by ' + esc(client) + (c === '2' ? ' on port ' + esc((K.listen2 || '').split(':').pop()) : '') : (c === '2' ? 'connect an rtl_tcp program to port ' + esc((K.listen2 || '').split(':').pop()) : 'no client')) + '</span>';
+  if (has('rate2') && client) h += '<span class="note">' + portRate(c) + '</span>';
   h += '<div class="seg" style="grid-template-columns:1fr 1fr">' + inputs.map(([k, v, l]) => '<button class="ctl' + ((K[k] || (c === '1' ? 'hf1' : 'hf2')) === v ? ' on' : '') + '" data-act="set" data-k="' + k + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>'
-    + '<div class="seg" style="grid-template-columns:repeat(3,1fr)">' + [['off', 'Off'], ['12v', '+12 V'], ['rla4', 'RLA4']].map(([v, l]) => '<button class="ctl' + (a === v ? ' on' : '') + '" aria-pressed="' + (a === v) + '" aria-label="CH' + c + ' supply ' + l + '" data-act="set" data-k="ant' + c + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
+    + '<div class="seg" style="grid-template-columns:repeat(' + supplies(c, K.input1 === 'vhf').length + ',1fr)">' + supplies(c, K.input1 === 'vhf').map(([v, l]) => '<button class="ctl' + (a === v ? ' on' : '') + '" aria-pressed="' + (a === v) + '" aria-label="CH' + c + ' supply ' + l + '" data-act="set" data-k="ant' + c + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
   if (a === 'rla4') { const d = num(K['rla4_dir' + c], 0); h += '<div class="row"><span class="lbl">Direction</span><button class="step ctl" data-act="set" data-k="rla4_dir' + c + '" data-v="' + Math.max(0, d - 15) + '" aria-label="CH' + c + ' turn 15 degrees left">‹</button><span class="mono" style="font-size:15px;color:var(--acc);width:44px;text-align:center">' + d.toFixed(0) + '°</span><button class="step ctl" data-act="set" data-k="rla4_dir' + c + '" data-v="' + Math.min(180, d + 15) + '" aria-label="CH' + c + ' turn 15 degrees right">›</button></div>'; }
+  if (a === 'rap2') h += rap2Row();
   if (c === '1' && K.input1 === 'vhf') h += chk('vhf_preamp', 'VHF preamp +24 dB');
   h += '<div class="col"><div class="between"><label for="datt' + c + '" class="cap">ATT</label><span class="mono" id="dattv' + c + '">' + signed(att) + ' dB</span></div>'
     + '<input id="datt' + c + '" class="ctl" type="range" min="-28" max="7" step="1" value="' + att + '" data-range="gain' + c + '" data-label="dattv' + c + '"></div>';
@@ -544,14 +574,57 @@ function diversity() {
     + '<div class="col"><label class="cap" for="att2d">HF2 ATT <span class="mono" id="attd2">' + signed(K.gain2) + ' dB</span></label><input id="att2d" class="ctl" type="range" min="-28" max="7" value="' + num(K.gain2, 0) + '" data-range="gain2" data-label="attd2"></div></div>'];
 }
 
+// ---------------------------------------------------------------- GPS clock
+// The ADC clock sets every frequency, so an error of n ppb shifts a signal at
+// f MHz by n·f/1000 Hz. Regulating: the RSR200 holds the clock on target to one
+// 0.5 Hz step; gps_ppb is how far the oscillator would be off on its own.
+// Measuring only (GPS control off): gps_error_ppb is how far it is off now.
+const hzText = (hz) => { const a = Math.abs(hz); return (a < 0.995 ? a.toFixed(2) : a < 99.5 ? a.toFixed(1) : a.toFixed(0)) + ' Hz'; };
+const ppbText = (p) => { const a = Math.abs(p); return a >= 1000 ? (a / 1000).toFixed(2) + ' ppm' : (a < 9.95 ? a.toFixed(1) : a.toFixed(0)) + ' ppb'; };
+const sgn = (v) => (v > 0 ? '+' : v < 0 ? '−' : '');
+function gps() {
+  const st = K.gps_state || (K.gps_locked === 'true' ? (K.gps_control === 'true' ? 'regulating' : 'measuring') : has('gps_locked') ? 'no_fix' : '');
+  const f = num(K.frequency, 0), at = f > 0 ? ' at ' + mhz(f, 3) : '';
+  const res = num(K.gps_resolution_ppb, NaN), err = num(K.gps_error_ppb, NaN), raw = num(K.gps_ppb, NaN), wan = num(K.gps_wander_ppb, NaN);
+  const g = { st, cls: '', chip: '', short: '', long: '', diag: '', rows: [] };
+  if (st === 'no_fix') {
+    g.cls = K.gps_control === 'true' ? 'warn' : ''; g.chip = 'GPS –'; g.short = 'no fix';
+    g.long = 'No valid GPS value: no GPS antenna or no fix yet. The clock runs free, typically a few ppm off.';
+    g.diag = 'no fix: the clock runs free';
+  } else if (st === 'settling') {
+    g.chip = 'GPS …'; g.short = 'measuring…';
+    g.long = 'A new measurement after a clock or GPS control change (' + (K.gps_control === 'true' ? '2' : '10') + ' s).';
+    g.diag = 'measuring (' + (K.gps_control === 'true' ? '2' : '10') + ' s)';
+  } else if (st === 'regulating') {
+    const r = isFinite(res) ? res : 4;
+    g.cls = 'good'; g.chip = 'GPS ±' + ppbText(r); g.short = '±' + ppbText(r) + (f > 0 ? ' · ±' + hzText(r * f / 1e9) + at : '');
+    g.long = 'GPS holds the clock on target to one 0.5 Hz step (±' + ppbText(r) + ')' + (f > 0 ? ', so frequencies are right to ±' + hzText(r * f / 1e9) + at : '') + '.';
+    g.diag = 'regulated, ±' + ppbText(r) + ' (one 0.5 Hz step)' + (f > 0 ? ' = ±' + hzText(r * f / 1e9) + at : '');
+    if (isFinite(raw)) g.rows.push(['Oscillator without GPS', sgn(raw) + ppbText(raw) + ' (correction ' + sgn(raw) + hzText(num(K.gps_correction, 0)) + ')', '']);
+  } else if (st === 'measuring') {
+    const e = isFinite(err) ? err : raw;
+    g.cls = Math.abs(e) > 100 ? 'warn' : ''; g.chip = 'GPS ' + sgn(e) + ppbText(e);
+    g.short = sgn(e) + ppbText(e) + (f > 0 ? ' · ' + sgn(e) + hzText(e * f / 1e9) + at : '');
+    g.diag = 'runs free (GPS control off), ' + sgn(e) + ppbText(e) + (f > 0 ? ' = ' + sgn(e) + hzText(e * f / 1e9) + at : '') + ', measured in ' + ppbText(isFinite(res) ? res : 0.8) + ' steps';
+    g.long = 'GPS control is off: the clock runs free and is ' + sgn(e) + ppbText(e) + ' off (measured to ' + ppbText(isFinite(res) ? res : 0.8) + ')' + (f > 0 ? ', so a signal' + at + ' shows ' + sgn(e) + hzText(e * f / 1e9) + ' off' : '') + '.';
+  }
+  if (isFinite(wan)) g.rows.push(['Clock wander (' + num(K.gps_wander_minutes, 0) + ' min, peak-to-peak)', ppbText(wan) + (f > 0 ? ' = ' + hzText(wan * f / 1e9) + at : ''), '']);
+  return g;
+}
+function gpsChip() {
+  const g = gps();
+  if (!g.chip || conn === 'offline') return '';
+  return '<button class="chip gps ' + g.cls + '" data-act="tabDiag" title="' + esc(g.long) + '">' + esc(g.chip) + '</button>';
+}
+
 function stats() {
   const tcp = has('listen');
-  const gps = K.gps_locked === 'true' ? 'locked, ' + num(K.gps_correction, 0).toFixed(1) + ' Hz' : 'no fix (−4096 Hz = no signal)';
+  const gp = gps(), gpsCls = gp.st === 'no_fix' ? 'warn' : gp.st === 'regulating' ? 'good' : gp.cls;
   const ov = [K.overload1 === 'true' ? 'CH1' : '', K.overload2 === 'true' ? 'CH2' : ''].filter(Boolean).join(' + ');
   const aa = K.auto_att === '0' || !K.auto_att ? 'off' : (K.auto_att_active === 'true' ? 'on, ACTIVE' : 'on, idle') + ' (−' + num(K.auto_att, 0) * 6 + ' dB)';
   const temp = K.temperature === '' ? (K.auto_att_active === 'true' ? '– (auto ATT active)' : '–') : num(K.temperature, 0) + ' °C';
   const list = [
-    ['Temperature', temp, ''], ['GPS', gps, K.gps_locked === 'true' ? 'good' : 'warn'],
+    ['Temperature', temp, ''], ['GPS clock', gp.short || '–', gpsCls],
     ['ADC clock', num(K.adc_clock, 0).toFixed(1) + ' MHz', ''], ['Sample rate', msps(K.rate_actual || K.sample_rate), ''],
     ['Centre frequency (from ' + hostTitle() + ')', mhz(K.frequency), ''], ['Overload', ov || 'none', ov ? 'bad' : ''],
     ['Auto ATT', aa, K.auto_att_active === 'true' ? 'warn' : ''], ['Packets / lost', group(K.packets) + ' / ' + group(K.packets_lost), num(K.packets_lost, 0) > 0 ? 'warn' : ''],
@@ -561,6 +634,10 @@ function stats() {
   if (has('rate_requested')) list.push(['Rate asked / runs', (K.rate_requested ? msps(K.rate_requested) : '–') + ' / ' + msps(K.rate_actual), '']);
   list.push(['Path', [K.link === 'lan' ? 'LAN' : 'USB', K.decimation ? 'ADC/' + K.decimation : '', K.bits && K.bits !== 'auto' ? K.bits + ' bit' : 'auto bits', K.channels ? K.channels + ' ch' : ''].filter(Boolean).join(' · '), '']);
   if (has('resampling')) list.push(['Resampling', K.resampling === 'true' ? 'on, to the asked rate' : 'off', '']);
+  if (has('port2_state')) {
+    const p2 = PORT2_STATES[K.port2_state] || K.port2_state;
+    list.push(['Port 2 (' + (K.listen2 || '').split(':').pop() + ')', K.client2 ? p2 + ' · ' + K.client2 + ' · ' + (K.rate2 ? msps(K.rate2) : '–') : p2 + ', no client', K.lagging2 === 'true' ? 'warn' : '']);
+  }
   if (has('digital_gain_db')) list.push(['Digital gain', num(K.digital_gain_db, 0).toFixed(1) + ' dB' + (K.digital_gain === 'auto' ? ' (auto)' : ''), '']);
   list.push(['Driver', (K.driver_version || hostVersion) + ' · fw ' + (K.firmware || '–'), '']);
   return list;
@@ -577,7 +654,8 @@ function rxSettings() {
   let h = '<div class="card"><span class="cap">Clock</span>'
     + '<div class="row ctl"><label for="clk" style="font-size:12px;flex-grow:1">ADC clock</label><input id="clk" type="text" value="' + esc(num(K.adc_clock, 0).toFixed(1)) + '" style="width:80px" data-enter="clockSet" ' + (tcp ? 'disabled title="rsr200_server sets the clock from the client\'s sample rate"' : '') + '><span class="dim" style="font-size:12px">MHz</span><button class="small" data-act="clockSet" ' + (tcp ? 'disabled' : '') + '>Set</button></div>'
     + (tcp ? '' : chk('auto_clock', 'Exact sample rates (moves the clock)'))
-    + chk('gps_control', 'Correct the clock from GPS') + '</div>'
+    + chk('gps_control', 'Correct the clock from GPS')
+    + (tcp ? '' : chk('auto_input', 'Input by frequency: VHF from 66 MHz, below it HF1 (or HF2 if picked last). Picking a tab turns it off.')) + '</div>'
     + '<div class="card"><span class="cap">Auto attenuator and data</span>'
     + '<div class="row ctl"><label for="aatt" style="font-size:12px;flex-grow:1">Auto ATT threshold</label><select id="aatt" data-change="auto_att">'
     + [['0', 'Off'], ['1', '−6 dB'], ['2', '−12 dB'], ['3', '−18 dB'], ['4', '−24 dB'], ['5', '−30 dB']].map(([v, l]) => '<option value="' + v + '"' + (K.auto_att === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>'
@@ -587,7 +665,14 @@ function rxSettings() {
     + chk('iq_swap', 'Swap I and Q (mirrors the spectrum)') + '</div>';
   if (tcp) {
     h += '<div class="card"><span class="cap">rsr200_server</span>' + chk('auto_input', 'Pick HF1 / VHF by the client\'s frequency (66 MHz)')
-      + '<div class="row ctl"><label for="dgain" style="font-size:12px;flex-grow:1">Digital gain (8-bit output)</label><input id="dgain" type="text" value="' + esc(K.digital_gain || '') + '" style="width:80px" data-enter="dgainSet"><span class="dim" style="font-size:12px">dB</span><button class="small" data-act="dgainSet">Set</button><button class="small" data-act="set" data-k="digital_gain" data-v="auto">Auto</button></div></div>';
+      + '<div class="row ctl"><label for="dgain" style="font-size:12px;flex-grow:1">Digital gain (8-bit output)</label><input id="dgain" type="text" value="' + esc(K.digital_gain || '') + '" style="width:80px" data-enter="dgainSet"><span class="dim" style="font-size:12px">dB</span><button class="small" data-act="dgainSet">Set</button><button class="small" data-act="set" data-k="digital_gain" data-v="auto">Auto</button></div>';
+    if (has('port2_mode')) {
+      h += '<div class="row ctl"><label for="dgain2" style="font-size:12px;flex-grow:1">Digital gain, port 2</label><input id="dgain2" type="text" value="' + esc(K.digital_gain2 || '') + '" style="width:80px" data-enter="dgainSet2"><span class="dim" style="font-size:12px">dB</span><button class="small" data-act="dgainSet2">Set</button><button class="small" data-act="set" data-k="digital_gain2" data-v="auto">Auto</button></div>'
+        + '<div class="row ctl"><label for="p2mode" style="font-size:12px;flex-grow:1">Port 2 (' + esc((K.listen2 || '').split(':').pop()) + ')</label><select id="p2mode" data-change="port2_mode">'
+        + [['auto', 'Automatic'], ['channel2', 'Always channel 2'], ['copy', 'Copy of channel 1'], ['off', 'Off']].map(([v, l]) => '<option value="' + v + '"' + ((K.port2_mode || 'auto') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>'
+        + '<span class="note">Automatic: a program on port 2 switches Parallel to Two receivers and back when it leaves. With Diversity or Serial the mode stays and port 2 gets a copy of channel 1. Each port gets its own sample rate.</span>';
+    }
+    h += '</div>';
   }
   h += '<div class="card"><span class="cap">Warnings (this panel)</span>'
     + '<div class="row"><label for="twarm" style="font-size:12px;flex-grow:1">Temperature amber from</label><input id="twarm" type="text" value="' + ui.tempWarm + '" style="width:56px" data-enter="tempSet"><span class="dim" style="font-size:12px">°C</span></div>'
@@ -601,6 +686,8 @@ function rxSettings() {
     const lan = K.link === 'lan', ip = lanIp || (K.lan && K.lan !== 'off' ? K.lan : '192.168.1.10');
     h += '<div class="seg ctl" style="grid-template-columns:1fr 1fr"><button class="ctl' + (!lan ? ' on' : '') + '" data-act="linkSet" data-v="usb">USB</button><button class="ctl' + (lan ? ' on' : '') + '" data-act="linkSet" data-v="lan">LAN</button></div>'
       + '<div class="row ctl"><label for="lanip" style="font-size:12px;flex-grow:1">RSR200 address</label><input id="lanip" type="text" value="' + esc(ip) + '" style="width:130px" data-enter="linkLan"><button class="small" data-act="linkLan">' + (lan ? 'Reconnect' : 'Use LAN') + '</button></div>'
+      + '<div class="row ctl"><button class="small" data-act="lanSearch"' + (K.lan_searching === 'true' ? ' disabled' : '') + '>' + (K.lan_searching === 'true' ? 'Searching the network …' : 'Search the network') + '</button><span class="note" style="flex-grow:1">finds RSR200s without typing an address</span></div>'
+      + lanFoundHtml()
       + '<span class="note">Switches while ' + esc(hostTitle()) + ' runs (a few seconds without samples) and is saved for its next start. Only one program can use the RSR200 over LAN. LAN carries about 110 MB/s: up to 15.6 MSps with 24 bit, more with 16 bit.</span></div>';
   } else {
     h += '<span class="note">USB or LAN is chosen when ' + esc(hostTitle()) + ' opens the receiver: for LAN put <span class="mono">lan=192.168.1.10</span> in its section of rsr200.conf.</span></div>';
@@ -680,10 +767,12 @@ function spark(a, color, label) {
   return '<div class="col" style="gap:2px"><span style="font-size:11px" class="dim">' + label + ' <span class="mono">' + lo.toFixed(1) + ' … ' + hi.toFixed(1) + '</span></span><svg width="160" height="36" viewBox="0 0 160 36" role="img" aria-label="' + label + ' from ' + lo.toFixed(1) + ' to ' + hi.toFixed(1) + '"><polyline points="' + pts + '" fill="none" stroke="' + color + '" stroke-width="2"/></svg></div>';
 }
 function rxDiag() {
+  const gp = gps();
   const lv = K.level === '' || K.level === undefined ? null : num(K.level, 0);
   const pps = counters.pps;
   const rows = [
-    ['GPS', K.gps_locked === 'true' ? 'locked · correction ' + num(K.gps_correction, 0).toFixed(1) + ' Hz (' + (K.gps_control === 'true' ? 'regulating, 0.5 Hz steps' : 'measuring only, 0.1 Hz steps') + ')' : 'no valid value (receiver reports −4096 Hz): no GPS antenna or no fix, the clock runs free', K.gps_locked === 'true' ? '' : 'warn'],
+    ['GPS clock', gp.diag || '–', gp.st === 'no_fix' ? 'warn' : ''],
+    ...gp.rows,
     ['ADC overload seen (since the panel opened)', 'CH1 ' + counters.ov1 + '× · CH2 ' + counters.ov2 + '×', counters.ov1 + counters.ov2 ? 'warn' : ''],
     ['Auto ATT active', K.auto_att === '0' ? 'off' : counters.aaAll ? (100 * counters.aaOn / counters.aaAll).toFixed(1) + ' % of the time' : '–', ''],
     ['Level of the delivered I/Q', lv === null ? 'no stream' : lv.toFixed(1) + ' dBFS (average)', ''],
@@ -694,11 +783,11 @@ function rxDiag() {
     ['Attenuator delivered channel', signed(K.att) + ' dB', ''],
   ];
   return '<div class="card"><span class="cap">Diagnostics</span><div class="grid2">'
-    + spark(hist.temp, '#f2a93b', 'Temperature °C') + spark(hist.gps, '#5aa9ff', 'Clock correction Hz') + '</div>'
+    + spark(hist.temp, '#f2a93b', 'Temperature °C') + spark(hist.gps, '#5aa9ff', K.gps_control === 'true' ? 'Oscillator offset ppb' : 'Clock error ppb') + '</div>'
     + spark(hist.level, '#3ddc84', 'Level dBFS')
     + rows.map(([l, v, c]) => '<div class="drow"><span>' + esc(l) + '</span><span class="' + c + '">' + esc(v) + '</span></div>').join('')
     + '<button class="btn ctl" data-act="set" data-k="packets_reset" data-v="1">Reset packet counters</button>'
-    + '<span class="note">The receiver reports only temperature, GPS correction, overload bits, auto ATT state and packet counters; trends and counts here are collected by the panel while it is open.</span></div>';
+    + '<span class="note">The receiver reports only temperature, the GPS clock measurement, overload bits, auto ATT state and packet counters; trends and counts here are collected by the panel while it is open.</span></div>';
 }
 
 function receiverTab() {
@@ -716,15 +805,17 @@ function tabBody() {
   return '<div class="col" style="gap:14px">' + parts.join('<div style="height:0"></div>') + '</div>';
 }
 
+const brand = () => '<b>RSR200</b>';
 function headButtons(stripMode) {
+  if (EMBED) return ''; // inside another page: no layout switch or pin
   return '<button class="icon" data-act="view" aria-label="' + (stripMode ? 'Switch to window layout' : 'Switch to strip layout') + '" title="' + (stripMode ? 'Window layout' : 'Strip layout') + '">' + (stripMode ? I.window : I.strip) + '</button>'
     + '<button class="icon' + (pinned() ? ' on' : '') + '" data-act="pin" aria-pressed="' + pinned() + '" aria-label="Stay on top" title="' + (NATIVE || pipSupported() ? 'Stay on top of other windows' : 'Stay on top needs the RSR200 Control app, or Chrome or Edge 116+') + '">' + I.pin + '</button>';
 }
 
 function windowView() {
-  let h = '<div class="app window ' + conn + ' al-' + alertLevel() + '"><div class="head"><span class="dot ' + conn + '"></span><div class="title"><b>RSR200</b><span class="sub">' + esc(linkLabel()) + '</span></div>'
-    + recChip() + headButtons(false)
-    + '<button class="icon" data-act="expand" aria-label="' + (ui.expanded ? 'Collapse to one line' : 'Expand') + '">' + (ui.expanded ? I.up : I.down) + '</button></div>';
+  let h = '<div class="app window ' + conn + ' al-' + alertLevel() + '"><div class="head"><span class="dot ' + conn + '"></span><div class="title">' + brand() + '<span class="sub">' + esc(linkLabel()) + '</span></div>'
+    + recChip() + gpsChip() + headButtons(false)
+    + (EMBED ? '' : '<button class="icon" data-act="expand" aria-label="' + (ui.expanded ? 'Collapse to one line' : 'Expand') + '">' + (ui.expanded ? I.up : I.down) + '</button>') + '</div>';
   if (!ui.expanded) return h + '<div class="summary">' + esc(summary()) + '</div>' + alertsHtml() + '</div>';
   h += '<div class="banner ' + conn + '"><b>' + esc(statusTitle()) + '</b><span>' + esc(statusText()) + '</span></div>' + alertsHtml()
     + '<fieldset class="body" ' + (locked() ? 'disabled' : '') + '>' + tabsRow() + tabBody() + '</fieldset>'
@@ -737,8 +828,9 @@ function compactRow() {
   let h = '<div class="compact"><div class="row" style="gap:4px">' + TABS.map(([v, l]) => '<button class="pill' + (ui.tab === v ? ' on' : '') + '" style="height:34px" data-act="tab" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
   if (t === 'vhf' || t === 'hf1' || t === 'hf2') {
     const c = ch(t), a = K['ant' + c] || 'off';
-    h += '<div class="row" style="gap:2px"><span class="lbl">Supply</span>' + [['off', 'Off'], ['12v', '+12 V'], ['rla4', 'RLA4']].map(([v, l]) => '<button class="pill ctl' + (a === v ? ' on' : '') + '" data-act="set" data-k="ant' + c + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
+    h += '<div class="row" style="gap:2px"><span class="lbl">Supply</span>' + supplies(c, t === 'vhf').map(([v, l]) => '<button class="pill ctl' + (a === v ? ' on' : '') + '" data-act="set" data-k="ant' + c + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
     if (a === 'rla4') { const d = num(K['rla4_dir' + c], 0); h += '<div class="row"><span class="lbl">Direction</span><button class="step ctl" data-act="set" data-k="rla4_dir' + c + '" data-v="' + Math.max(0, d - 15) + '" aria-label="Turn 15 degrees left">‹</button><span class="mono" style="font-size:15px;color:var(--acc);width:44px;text-align:center">' + d.toFixed(0) + '°</span><button class="step ctl" data-act="set" data-k="rla4_dir' + c + '" data-v="' + Math.min(180, d + 15) + '" aria-label="Turn 15 degrees right">›</button></div>'; }
+    if (a === 'rap2') h += rap2Row();
     if (t === 'vhf') h += '<label class="row ctl" style="font-size:12px"><input type="checkbox" data-check="vhf_preamp" ' + (K.vhf_preamp === 'true' ? 'checked' : '') + '>Preamp +24 dB</label>';
     const g = num(K['gain' + c], 0);
     h += '<div class="row"><span class="lbl">ATT</span><button class="step ctl" data-act="set" data-k="gain' + c + '" data-v="' + Math.max(-28, g - 1) + '" aria-label="Attenuator minus 1 dB">−</button><span class="mono" style="width:52px;text-align:center">' + signed(g) + ' dB</span><button class="step ctl" data-act="set" data-k="gain' + c + '" data-v="' + Math.min(7, g + 1) + '" aria-label="Attenuator plus 1 dB">+</button></div>';
@@ -767,10 +859,10 @@ function compactRow() {
 function stripView() {
   const ov = (n) => '<span class="chip' + (K['overload' + n] === 'true' ? ' on' : '') + '" title="ADC overload channel ' + n + '">OV' + n + '</span>';
   const al = alerts(), worst = al.find((x) => x.lvl === 'hot') || al.find((x) => x.lvl === 'warm') || al[0];
-  let h = '<div class="app strip ' + conn + ' al-' + alertLevel() + '"><div class="head"><span class="dot ' + conn + '"></span><b>RSR200</b><span class="sub" style="max-width:260px">' + esc(linkLabel()) + '</span>'
+  let h = '<div class="app strip ' + conn + ' al-' + alertLevel() + '"><div class="head"><span class="dot ' + conn + '"></span>' + brand() + '<span class="sub" style="max-width:260px">' + esc(linkLabel()) + '</span>'
     + '<span class="strip-head">' + esc(ui.level === 0 ? summary() : statusTitle()) + '</span>'
     + (worst ? '<button class="chip alert-chip ' + worst.lvl + '" data-act="' + (worst.link ? 'openUrl' : 'none') + '" data-v="' + esc(worst.link || '') + '" title="' + esc(al.map((x) => x.title + ': ' + x.text).join('\n')) + '">' + esc(worst.title) + (al.length > 1 ? ' +' + (al.length - 1) : '') + '</button>' : '')
-    + recChip() + ov(1) + ov(2)
+    + recChip() + gpsChip() + ov(1) + ov(2)
     + profileBar('row')
     + '<div class="lvls" role="group" aria-label="Strip size">' + [[0, 'One line', 'M5 12h14'], [1, 'Compact', 'M5 9h14M5 15h14'], [2, 'Full', 'M5 6h14M5 12h14M5 18h14']].map(([n, a, d]) => '<button class="' + (ui.level === n ? 'on' : '') + '" data-act="level" data-v="' + n + '" aria-label="' + a + '" aria-pressed="' + (ui.level === n) + '" title="' + a + '">' + icon('<path d="' + d + '"/>') + '</button>').join('') + '</div>'
     + headButtons(true) + '</div>';
@@ -843,7 +935,7 @@ function onClick(e) {
 function doAct(act, v, i, el) {
   const d = doc();
   const a = d.activeElement;
-  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet|tempSet|bandOk|recDir|recPlan|linkLan)$/.test(act)) a.blur();
+  if (a && a.tagName === 'INPUT' && a.type === 'text' && /^(renameOk|saveNew|clockSet|holdSet|dgainSet|dgainSet2|tempSet|bandOk|recDir|recPlan|linkLan)$/.test(act)) a.blur();
   switch (act) {
     case 'tab':
       ui.tab = v;
@@ -854,6 +946,7 @@ function doAct(act, v, i, el) {
     case 'set': set({ [el.dataset.k]: v }); break;
     case 'combo': setCombo(v); break;
     case 'tabRec': ui.tab = 'rx'; ui.sub = 'rec'; if (ui.view === 'strip' && ui.level < 2) ui.level = 2; break;
+    case 'tabDiag': ui.tab = 'rx'; ui.sub = 'diag'; if (ui.view === 'strip' && ui.level < 2) ui.level = 2; ui.expanded = true; break;
     case 'recDir': { const f = d.getElementById('rdir'); set({ record_dir: f ? f.value.trim() : '' }); break; }
     case 'recPlan': {
       const a = d.getElementById('rstart'), m = d.getElementById('rmin');
@@ -861,6 +954,8 @@ function doAct(act, v, i, el) {
       break;
     }
     case 'recClear': set({ record_start: '' }); break;
+    case 'lanSearch': set({ lan_search: '1' }); break;
+    case 'lanPick': { lanIp = v; const f = d.getElementById('lanip'); if (f) f.value = v; toast('Connecting to ' + v + ' …', true); set({ lan: v }, (ok, text) => { toast(ok ? 'On LAN ' + v : String(text || 'did not switch').replace(/^error /, ''), ok); }); break; }
     case 'linkSet':
     case 'linkLan': {
       const f = d.getElementById('lanip'), ip = (f ? f.value : lanIp || '').trim();
@@ -942,10 +1037,11 @@ function doAct(act, v, i, el) {
       ui.tempWarm = w; ui.tempHot = x; savePrefs(); toast('Warnings set', true);
       break;
     }
-    case 'dgainSet': {
-      const f = d.getElementById('dgain'), t = String(f && f.value).trim().replace(',', '.');
+    case 'dgainSet':
+    case 'dgainSet2': {
+      const two = act === 'dgainSet2', f = d.getElementById(two ? 'dgain2' : 'dgain'), t = String(f && f.value).trim().replace(',', '.');
       if (t !== 'auto' && !isFinite(Number(t))) { toast('Digital gain: dB or auto'); break; }
-      if (f) f.blur(); set({ digital_gain: t });
+      if (f) f.blur(); set({ [two ? 'digital_gain2' : 'digital_gain']: t });
       break;
     }
   }
@@ -1063,10 +1159,12 @@ async function findNull() {
 }
 
 // ---------------------------------------------------------------- native window
-// In the RSR200 Control app (tools/rsr200_control) the page can size its window and
+// In the RSR200 Control app (apps/rsr200_control) the page can size its window and
 // keep it on top; in an Edge/Chrome app window or the pin window it resizes
 // itself. Either way the window follows the content, like a native panel.
 const NATIVE = typeof window.rsr200NativeResize === 'function';
+// ?embed: the panel inside another page (a receiver program), always the full window layout.
+const EMBED = new URLSearchParams(location.search).has('embed');
 const APPWIN = !NATIVE && window.toolbar && window.toolbar.visible === false; // msedge --app=...
 function fitMode() { return NATIVE || APPWIN || !!pipWin; }
 function pinned() { return NATIVE ? !!ui.onTop : !!pipWin; }
@@ -1144,7 +1242,8 @@ function bindEvents(d) {
 const _render = render;
 render = function () { savePrefs(); _render(); };
 bindEvents(document);
-if (NATIVE || APPWIN) document.body.classList.add('fit');
+if (NATIVE || APPWIN || EMBED) document.body.classList.add('fit');
+if (EMBED) { ui.view = 'window'; ui.expanded = true; }
 if (NATIVE && ui.onTop) window.rsr200NativeOnTop(true);
 window.addEventListener('resize', () => {
   if (!fitMode()) return;
@@ -1157,8 +1256,113 @@ connect();
 setTimeout(checkUpdate, 5000);
 // ?test: a handle for the page tests (state and warnings), nothing else.
 if (new URLSearchParams(location.search).has('test'))
-  window.rsr200Test = { K, ui, render, setUpdate: (u) => { update = u; }, setGpsBadSince: (t) => { gpsBadSince = t; } };
+  window.rsr200Test = { K, ui, render, setConn: (c, h) => { conn = c; if (h) hostName = h; }, setUpdate: (u) => { update = u; }, setGpsBadSince: (t) => { gpsBadSince = t; } };
 })();
+</script>
+<script>
+// German for the panel: the page is written in English; texts and tooltips
+// are looked up here, also the ones written later. ?lang=de|en (the receiver
+// app passes its language), else the browser's language.
+const PI_DE = {
+  'RSR200 control panel': 'RSR200 Bedienfeld', 'No RSR200 answered on this network. Is it on and on the same network? An RSR200 that a program is using does not answer.': 'Kein RSR200 hat in diesem Netz geantwortet. Ist er an und im selben Netz? Ein RSR200, den ein Programm nutzt, antwortet nicht.',
+  ': busy, or not an RSR200': ': belegt, oder kein RSR200', 'Release notes and download': 'Versionshinweise und Download', 'Profile': 'Profil', 'RLA4 direction': 'RLA4-Richtung', 'RAP2 filter': 'RAP2-Filter', 'Bypass': 'Durchgang', 'VHF preamp, about +24 dB': 'VHF-Vorverstärker, etwa +24 dB', 'Attenuator': 'Dämpfung',
+  'How the two ADCs work together': 'Wie die zwei ADCs zusammenarbeiten', 'Direction': 'Richtung', 'Level': 'Pegel', 'HF2 weak': 'HF2 schwach', 'same level': 'gleicher Pegel', 'Phase': 'Phase', 'Reset': 'Zurücksetzen', 'Activity': 'Aktivität', 'nothing yet': 'noch nichts', 'Clock': 'Takt', 'ADC clock': 'ADC-Takt',
+  'Auto attenuator and data': 'Auto-Dämpfung und Daten', 'Auto ATT threshold': 'Auto-ATT-Schwelle', 'Auto ATT hold time': 'Auto-ATT-Haltezeit', 'When the auto attenuator is on, all data is 12 dB lower.': 'Wenn die Auto-Dämpfung an ist, sind alle Daten 12 dB niedriger.', 'Sample width': 'Samplebreite',
+  'Digital gain (8-bit output)': 'Digitale Verstärkung (8-Bit-Ausgabe)', 'Auto': 'Auto', 'Digital gain, port 2': 'Digitale Verstärkung, Port 2',
+  'Automatic: a program on port 2 switches Parallel to Two receivers and back when it leaves. With Diversity or Serial the mode stays and port 2 gets a copy of channel 1. Each port gets its own sample rate.': 'Automatisch: ein Programm auf Port 2 schaltet Parallel auf Zwei Empfänger und zurück, wenn es geht. Bei Diversity oder Seriell bleibt der Modus und Port 2 bekommt eine Kopie von Kanal 1. Jeder Port bekommt seine eigene Abtastrate.',
+  'Warnings (this panel)': 'Warnungen (dieses Bedienfeld)', 'Temperature amber from': 'Temperatur gelb ab', 'Temperature red from': 'Temperatur rot ab', 'Warn on ADC overload': 'Bei ADC-Übersteuerung warnen', 'Warn when the GPS correction is missing': 'Warnen, wenn die GPS-Korrektur fehlt',
+  'Look for a new version on GitHub (once a day, never installs)': 'Auf GitHub nach neuer Version schauen (einmal am Tag, installiert nie)', 'Connection': 'Verbindung', 'RSR200 address': 'RSR200-Adresse', 'finds RSR200s without typing an address': 'findet RSR200 ohne Adresseingabe', 'in its section of rsr200.conf.': 'in seinem Abschnitt von rsr200.conf.',
+  'IQ recording': 'IQ-Aufnahme', 'File': 'Datei', 'What to record': 'Was aufnehmen', 'Folder': 'Ordner', 'Schedule': 'Zeitplan', 'Start at (local time)': 'Start um (Ortszeit)', 'Length': 'Länge', 'Clear schedule': 'Zeitplan löschen', 'Profiles': 'Profile', 'Profiles (saved in rsr200.conf)': 'Profile (gespeichert in rsr200.conf)',
+  'No profiles yet. Set the receiver up, give it a name below and save it.': 'Noch keine Profile. Stell den Empfänger ein, gib unten einen Namen ein und speichere.', 'Band': 'Band', 'Save current': 'Aktuelles speichern', 'collecting (every 10 s)': 'sammle (alle 10 s)', 'Diagnostics': 'Diagnose', 'Reset packet counters': 'Paketzähler zurücksetzen',
+  'Supply': 'Speisung', 'Preamp +24 dB': 'Vorverstärker +24 dB', 'The panel is in its stay-on-top window.': 'Das Bedienfeld ist in seinem Immer-oben-Fenster.', 'Bring it back here': 'Hierher zurückholen', 'The receiver uses this now': 'Der Empfänger nutzt das jetzt', 'HF2 weaker': 'HF2 schwächer', 'HF2 stronger': 'HF2 stärker',
+  'Needs a running stream: the level comes from the samples': 'Braucht einen laufenden Stream: der Pegel kommt aus den Samples', "rsr200_server sets the clock from the client's sample rate": 'rsr200_server setzt den Takt aus der Abtastrate des Clients', 'Scheduled recording': 'Geplante Aufnahme', 'CH2 needs Two receivers (HF1+2 tab)': 'CH2 braucht Zwei Empfänger (Reiter HF1+2)',
+  'New profile name': 'Neuer Profilname', 'Name for a new profile': 'Name für ein neues Profil', 'Stay on top': 'Immer oben', 'Turn 15 degrees left': '15 Grad nach links drehen', 'Turn 15 degrees right': '15 Grad nach rechts drehen', 'Attenuator minus 1 dB': 'Dämpfung minus 1 dB', 'Attenuator plus 1 dB': 'Dämpfung plus 1 dB', 'Strip size': 'Leistengröße',
+  'The program': 'Das Programm', 'Parallel': 'Parallel', 'Parallel: one antenna, both ADCs': 'Parallel: eine Antenne, beide ADCs',
+  'Both ADCs sample the same input (HF1, or VHF) and the results are added. The noise of the two ADCs partly cancels, about 2 dB better signal-to-noise. HF2 is not used.': 'Beide ADCs tasten denselben Eingang ab (HF1 oder VHF) und die Ergebnisse werden addiert. Das Rauschen der zwei ADCs hebt sich teilweise auf, etwa 2 dB besserer Signal-Rausch-Abstand. HF2 wird nicht genutzt.',
+  'Best everyday choice with one antenna. This is what the HF1 and VHF tabs use.': 'Die beste Wahl für jeden Tag mit einer Antenne. Das nutzen die Reiter HF1 und VHF.', 'Serial low': 'Seriell unten', 'Serial lower: one antenna, ADCs take turns': 'Seriell unten: eine Antenne, die ADCs wechseln sich ab',
+  'The two ADCs sample the same input one after the other (interleaved), so together they sample twice as fast. Serial lower keeps the lower half of that wider band and damps the mirror images from the zone above it by about 30 dB.': 'Die zwei ADCs tasten denselben Eingang abwechselnd ab (verschachtelt), zusammen also doppelt so schnell. Seriell unten behält die untere Hälfte dieses breiteren Bandes und dämpft die Spiegel aus der Zone darüber um etwa 30 dB.',
+  'Use on VHF when you see mirror signals, for example 4 m (70 MHz) at a 160 MHz clock: it damps FM broadcast folding down from 80 to 160 MHz. Helps less within about 10 % of a zone edge.': 'Auf VHF nutzen, wenn du Spiegelsignale siehst, zum Beispiel 4 m (70 MHz) bei 160 MHz Takt: es dämpft UKW-Rundfunk, der von 80 bis 160 MHz herunterfaltet. Hilft weniger innerhalb von etwa 10 % eines Zonenrands.',
+  'Serial up': 'Seriell oben', 'Serial upper: one antenna, ADCs take turns': 'Seriell oben: eine Antenne, die ADCs wechseln sich ab', 'Like Serial lower, but it keeps the upper half and damps the mirror images from the zone below.': 'Wie Seriell unten, aber es behält die obere Hälfte und dämpft die Spiegel aus der Zone darunter.',
+  "Use for example for 60 to 70 MHz at a 120 MHz clock (zone 2), where it damps the mirrors from 50 to 60 MHz.": 'Zum Beispiel für 60 bis 70 MHz bei 120 MHz Takt (Zone 2), wo es die Spiegel von 50 bis 60 MHz dämpft.',
+  'Diversity': 'Diversity', 'Diversity: two antennas': 'Diversity: zwei Antennen',
+  'HF1 and HF2 each go to their own ADC. HF2 is shifted in phase and level and then added to HF1, so an interferer that reaches both antennas can be cancelled, or a wanted signal added up.': 'HF1 und HF2 gehen jeweils auf einen eigenen ADC. HF2 wird in Phase und Pegel verschoben und dann zu HF1 addiert, so lässt sich ein Störer, der beide Antennen erreicht, auslöschen oder ein gewünschtes Signal verstärken.',
+  'Use with two antennas a few metres or more apart, for local noise (power line, switching supplies).': 'Mit zwei Antennen nutzen, die einige Meter oder mehr auseinander stehen, gegen lokale Störungen (Stromleitung, Schaltnetzteile).',
+  'CH2 alone': 'CH2 allein', 'CH2 alone: HF2 only': 'CH2 allein: nur HF2', 'Only channel 2, the HF2 input, goes to the program. HF1 is idle.': 'Nur Kanal 2, der Eingang HF2, geht an das Programm. HF1 ruht.', 'The same as the HF2 tab.': 'Das Gleiche wie der Reiter HF2.',
+  'Two receivers': 'Zwei Empfänger', 'Two receivers: CH1 and CH2 on their own': 'Zwei Empfänger: CH1 und CH2 jeweils für sich',
+  'Each ADC is a receiver of its own, with its own antenna, attenuator and frequency. The program gets two streams: SDRangel two SoapySDR channels, rsr200_server a second port for channel 2.': 'Jeder ADC ist ein eigener Empfänger, mit eigener Antenne, Dämpfung und Frequenz. Das Programm bekommt zwei Streams: SDRangel zwei SoapySDR-Kanäle, rsr200_server einen zweiten Port für Kanal 2.',
+  'Use to watch two bands at once, e.g. 40 m on HF1 and 20 m on HF2.': 'Um zwei Bänder gleichzeitig zu beobachten, z. B. 40 m auf HF1 und 20 m auf HF2.', 'Combine': 'Kombinieren', 'Receiver': 'Empfänger', 'Info': 'Info', 'no supply': 'keine Speisung',
+  'No GPS clock correction': 'Keine GPS-Taktkorrektur', 'The receiver gets no valid GPS value: check the GPS antenna. The clock runs free, typically a few ppm off (a few Hz at 1 MHz, a few hundred Hz on VHF).': 'Der Empfänger bekommt keinen gültigen GPS-Wert: prüf die GPS-Antenne. Der Takt läuft frei, typisch einige ppm daneben (einige Hz bei 1 MHz, einige hundert Hz auf VHF).',
+  'ADC overload': 'ADC-Übersteuerung', 'Panel in control': 'Bedienfeld steuert', 'Not connected': 'Nicht verbunden', 'Changes reach the receiver at once.': 'Änderungen erreichen den Empfänger sofort.',
+  'Start a stream with the RSR200 driver (OnAir, SDRangel, FoxSDR ...) or start rsr200_server. The panel connects by itself.': 'Starte einen Stream mit dem RSR200-Treiber (OnAir, SDRangel, FoxSDR ...) oder starte rsr200_server. Das Bedienfeld verbindet sich von selbst.',
+  'CH1 input': 'CH1-Eingang', 'channel 2': 'Kanal 2', 'copy of channel 1': 'Kopie von Kanal 1', 'VHF preamp +24 dB': 'VHF-Vorverstärker +24 dB', 'no stream': 'kein Stream', 'overload: more ATT': 'Übersteuerung: mehr ATT', 'Interference level (lower is better)': 'Störpegel (niedriger ist besser)', 'Signal level (higher is better)': 'Signalpegel (höher ist besser)',
+  'Cancel interference': 'Störung auslöschen', 'Boost weak signal': 'Schwaches Signal verstärken', 'No valid GPS value: no GPS antenna or no fix yet. The clock runs free, typically a few ppm off.': 'Kein gültiger GPS-Wert: keine GPS-Antenne oder noch kein Fix. Der Takt läuft frei, typisch einige ppm daneben.', 'no fix: the clock runs free': 'kein Fix: der Takt läuft frei',
+  '(one 0.5 Hz step)': '(ein 0,5-Hz-Schritt)', 'Oscillator without GPS': 'Oszillator ohne GPS', 'Temperature': 'Temperatur', 'Auto ATT': 'Auto-ATT', 'Program': 'Programm', 'Clients': 'Clients', 'Rate asked / runs': 'Rate gewünscht / läuft', 'Path': 'Pfad', 'Resampling': 'Umrechnung', 'on, to the asked rate': 'an, auf die gewünschte Rate',
+  'Digital gain': 'Digitale Verstärkung', 'Driver': 'Treiber', 'Exact sample rates (moves the clock)': 'Exakte Abtastraten (verschiebt den Takt)', 'Correct the clock from GPS': 'Takt per GPS korrigieren', 'Input by frequency: VHF from 66 MHz, below it HF1 (or HF2 if picked last). Picking a tab turns it off.': 'Eingang nach Frequenz: VHF ab 66 MHz, darunter HF1 (oder HF2, wenn zuletzt gewählt). Ein Reiter schaltet das aus.',
+  '16 bit': '16 Bit', '24 bit': '24 Bit', 'Swap I and Q (mirrors the spectrum)': 'I und Q tauschen (spiegelt das Spektrum)', "Pick HF1 / VHF by the client's frequency (66 MHz)": 'HF1 / VHF nach der Frequenz des Clients wählen (66 MHz)', 'Automatic': 'Automatisch', 'Always channel 2': 'Immer Kanal 2', 'Copy of channel 1': 'Kopie von Kanal 1', 'Reconnect': 'Neu verbinden',
+  'Both': 'Beide', 'Starts at': 'Startet um', 'GPS clock': 'GPS-Takt', 'ADC overload seen (since the panel opened)': 'ADC-Übersteuerung gesehen (seit das Bedienfeld offen ist)', 'Auto ATT active': 'Auto-ATT aktiv', 'Level of the delivered I/Q': 'Pegel der gelieferten I/Q', 'dBFS (average)': 'dBFS (Mittel)', 'Headroom to full scale': 'Reserve bis Vollaussteuerung',
+  'Data rate': 'Datenrate', 'Packets received / lost / dropped': 'Pakete empfangen / verloren / verworfen', 'Attenuator delivered channel': 'Dämpfung gelieferter Kanal', 'Temperature °C': 'Temperatur °C', 'Oscillator offset ppb': 'Oszillatorabweichung ppb', 'Clock error ppb': 'Taktfehler ppb', 'Level dBFS': 'Pegel dBFS', 'Status': 'Status', 'Settings': 'Einstellungen', 'Record': 'Aufnahme',
+  'Switch to window layout': 'Zur Fensteransicht wechseln', 'Switch to strip layout': 'Zur Leistenansicht wechseln', 'Window layout': 'Fensteransicht', 'Strip layout': 'Leistenansicht', 'One line': 'Eine Zeile', 'Compact': 'Kompakt', 'Full': 'Voll', 'Give the profile a name.': 'Gib dem Profil einen Namen.', 'At most 40 characters.': 'Höchstens 40 Zeichen.',
+  'Address like 192.168.1.10': 'Adresse wie 192.168.1.10', 'did not switch': 'hat nicht umgeschaltet', 'Band: from-to in MHz, e.g. 3.5-3.8': 'Band: von-bis in MHz, z. B. 3.5-3.8', 'ADC clock: 70 to 200 MHz': 'ADC-Takt: 70 bis 200 MHz', 'Hold time in µs, e.g. 100000': 'Haltezeit in µs, z. B. 100000', 'Amber below red, 20 to 125 °C': 'Gelb unter Rot, 20 bis 125 °C',
+  'Warnings set': 'Warnungen gesetzt', 'Digital gain: dB or auto': 'Digitale Verstärkung: dB oder auto', 'Null': 'Null', 'Peak': 'Maximum', 'Stay on top needs Chrome or Edge 116 or newer (or start the panel with the launcher, rsr200-control).': 'Immer oben braucht Chrome oder Edge 116 oder neuer (oder starte das Bedienfeld mit dem Starter, rsr200-control).',
+  'Could not open the stay-on-top window:': 'Konnte das Immer-oben-Fenster nicht öffnen:', 'Back to USB …': 'Zurück zu USB …', 'On USB': 'Auf USB', 'Off': 'Aus', 'On': 'An', 'Start': 'Start', 'Stop': 'Stopp', 'Save': 'Speichern', 'Delete': 'Löschen', 'Load': 'Laden', 'Close': 'Schließen', 'Search': 'Suchen', 'Search the network': 'Im Netz suchen',
+  'Find null': 'Nullstelle finden', 'Overload': 'Übersteuerung', 'Packets / lost': 'Pakete / verloren', 'none': 'keine', 'off': 'aus', 'The program': 'Das Programm',
+  'The receiver reports only temperature, the GPS clock measurement, overload bits, auto ATT state and packet counters; trends and counts here are collected by the panel while it is open.': 'Der Empfänger meldet nur Temperatur, die GPS-Taktmessung, Übersteuerungsbits, Auto-ATT-Zustand und Paketzähler; Verläufe und Zählungen hier sammelt das Bedienfeld, solange es offen ist.',
+  'Drag: angle = phase of HF2, distance from the centre = HF2 level against HF1': 'Ziehen: Winkel = Phase von HF2, Abstand von der Mitte = Pegel von HF2 gegen HF1',
+  'Antenna': 'Antenne', 'Input': 'Eingang', 'Frequency': 'Frequenz', 'Sample rate': 'Abtastrate', 'Mode': 'Modus', 'Weight of HF2': 'Gewicht von HF2', 'Phase of HF2': 'Phase von HF2', 'Combining': 'Kombinieren',
+};
+const PI_RX = [
+  [/^A new measurement after a clock or GPS control change \((\d+) s\)\.$/, 'Eine neue Messung nach einer Takt- oder GPS-Regelungsänderung ($1 s).'], [/^measuring \((\d+) s\)$/, 'messe ($1 s)'], [/^measuring…$/, 'messe…'], [/^no fix$/, 'kein Fix'],
+  [/^GPS holds the clock on target to one 0\.5 Hz step \(±([^)]+)\)(?:, so frequencies are right to ±(.+?) at (.+))?\.$/, (m, a, b, c) => 'GPS hält den Takt auf einen 0,5-Hz-Schritt genau (±' + a + ')' + (b ? ', Frequenzen stimmen also auf ±' + b + ' bei ' + c : '') + '.'],
+  [/^regulated, ±(.+?) \(one 0\.5 Hz step\)(.*)$/, (m, a, b) => 'geregelt, ±' + a + ' (ein 0,5-Hz-Schritt)' + b.replace(/ at /, ' bei ')],
+  [/^runs free \(GPS control off\), (.+?), measured in (.+) steps$/, (m, a, b) => 'läuft frei (GPS-Regelung aus), ' + a.replace(/ at /, ' bei ') + ', gemessen in ' + b + '-Schritten'],
+  [/^GPS control is off: the clock runs free and is (.+?) off \(measured to ([^)]+)\)(?:, so a signal at (.+?) shows (.+) off)?\.$/, (m, a, b, c, d) => 'GPS-Regelung ist aus: der Takt läuft frei und liegt ' + a + ' daneben (gemessen auf ' + b + ')' + (c ? ', ein Signal bei ' + c + ' liegt also ' + d + ' daneben' : '') + '.'],
+  [/^Clock wander \((\d+) min, peak-to-peak\)$/, 'Taktschwankung ($1 min, Spitze-Spitze)'], [/^(.+) \(correction (.+)\)$/, '$1 (Korrektur $2)'], [/^(.+) at (\d[\d.,]* MHz)$/, '$1 bei $2'],  [/^(\d+) degrees$/, '$1 Grad'], [/^(CH[12]) supply (.+)$/, (m, c, v) => c + ' Speisung ' + piTr(v)], [/^(CH[12]) turn 15 degrees (left|right)$/, (m, c, d) => c + ' 15 Grad nach ' + (d === 'left' ? 'links' : 'rechts') + ' drehen'],
+  [/^Phase ([+−-][\d.]+) degrees?$/, 'Phase $1 Grad'], [/^Switch the receiver to (.+)$/, 'Empfänger auf $1 schalten'], [/^Centre frequency \(from (.+)\)$/, (m, h) => 'Mittenfrequenz (von ' + piTr(h) + ')'],
+  [/^(.+) runs without a settings file \(config=none\), so there are no profiles\.$/, (m, h) => piTr(h) + ' läuft ohne Einstellungsdatei (config=none), daher gibt es keine Profile.'],
+  [/^USB or LAN is chosen when (.+) opens the receiver: for LAN put$/, (m, h) => 'USB oder LAN wird gewählt, wenn ' + piTr(h) + ' den Empfänger öffnet: für LAN schreib'],
+  [/^(.+) dB \(average power\)$/, '$1 dB (mittlere Leistung)'], [/^(.+) packets\/s$/, '$1 Pakete/s'], [/^auto bits$/, 'Bits automatisch'], [/^(\d+) bits?$/, '$1 Bit'],
+  [/^(.+) is in control: the panel only shows the values\.$/, (m, h) => piTr(h) + ' steuert: das Bedienfeld zeigt nur die Werte.'], [/^(.+) is in control$/, (m, h) => piTr(h) + ' steuert'], [/^(.+) in control$/, (m, h) => piTr(h) + ' steuert'],
+  [/^Read-only\. In (.+)'s RSR200 settings set Control to External panel\.$/, (m, h) => 'Nur lesen. Stell in den RSR200-Einstellungen von ' + piTr(h) + ' die Steuerung auf Externes Bedienfeld.'], [/^The program, (.+)$/, 'Das Programm, $1'],
+  [/^Receiver hot: (.+)$/, 'Empfänger heiß: $1'], [/^Receiver warm: (.+)$/, 'Empfänger warm: $1'], [/^Above (\S+) °C\. Give the RSR200 air, or switch it off for a while\.$/, 'Über $1 °C. Gib dem RSR200 Luft oder schalte ihn eine Weile aus.'],
+  [/^Above (\S+) °C \(red from (\S+) °C\)\.$/, 'Über $1 °C (rot ab $2 °C).'], [/^RSR200 (\S+) available$/, 'RSR200 $1 verfügbar'], [/^You run (.+)\.$/, 'Du nutzt $1.'], [/^waiting for (.+)$/, 'warte auf $1'],
+  [/^(\S+) antenna supply \(control unit ([12])\)$/, '$1 Antennenspeisung (Steuereinheit $2)'], [/^The receiver is on (.+)\.$/, 'Der Empfänger ist auf $1.'], [/^Switch to (.+)$/, 'Wechseln zu $1'],
+  [/^tuned by (.+) on port (\S+)$/, 'abgestimmt von $1 auf Port $2'], [/^tuned by (.+)$/, 'abgestimmt von $1'], [/^connect an rtl_tcp program to port (\S+)$/, 'verbinde ein rtl_tcp-Programm mit Port $1'],
+  [/^Connecting to (.+) …$/, 'Verbinde mit $1 …'], [/^On LAN (.+)$/, 'Im LAN $1'], [/^Saved to (.+)$/, 'Gespeichert in $1'],
+];
+let PI_LANG = 'en';
+{ const q = new URLSearchParams(location.search).get('lang'); PI_LANG = q === 'de' || q === 'en' ? q : ((navigator.language || 'en').toLowerCase().startsWith('de') ? 'de' : 'en'); }
+function piTr(s) {
+  const t = s.replace(/\s+/g, ' ').trim();
+  if (!t || !/[A-Za-z]/.test(t)) return s;
+  const pad = m => s.match(/^\s*/)[0] + m + s.match(/\s*$/)[0];
+  if (Object.prototype.hasOwnProperty.call(PI_DE, t)) return pad(PI_DE[t]);
+  for (const [re, to] of PI_RX) if (re.test(t)) return pad(t.replace(re, to));
+  if (t.includes(' · ')) { const p = t.split(' · '), o = p.map(x => piTr(x)); if (o.some((x, i) => x !== p[i])) return pad(o.join(' · ')); }
+  const c = t.indexOf(': ');
+  if (c > 0 && c < 40) { const a = t.slice(0, c), b = t.slice(c + 2), ta = piTr(a), tb = piTr(b); if (ta !== a || tb !== b) return pad(ta + ': ' + tb); }
+  return s;
+}
+const PI_DONE = new WeakMap();
+function piNode(n) {
+  if (n.nodeType === 3) {
+    const p = n.parentElement; if (!p || /^(SCRIPT|STYLE|TEXTAREA)$/.test(p.tagName)) return;
+    const v = n.nodeValue; if (PI_DONE.get(n) === v) return;
+    const t = piTr(v); if (t !== v) { PI_DONE.set(n, t); n.nodeValue = t; }
+    return;
+  }
+  if (n.nodeType !== 1 || /^(SCRIPT|STYLE)$/.test(n.tagName)) return;
+  for (const a of ['title', 'placeholder', 'aria-label']) { const v = n.getAttribute(a); if (v) { const t = piTr(v); if (t !== v) n.setAttribute(a, t); } }
+  for (const c of n.childNodes) piNode(c);
+}
+if (PI_LANG === 'de') {
+  document.documentElement.lang = 'de';
+  const go = () => {
+    piNode(document.body);
+    new MutationObserver(list => { for (const m of list) { if (m.type === 'childList') m.addedNodes.forEach(piNode); else piNode(m.target); } })
+      .observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label']});
+  };
+  if (document.body) go(); else document.addEventListener('DOMContentLoaded', go);
+}
 </script>
 </body>
 </html>
