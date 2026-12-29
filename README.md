@@ -1,5 +1,13 @@
 # RSR200-Toolkit: the Reuter RSR200 in OnAir, SDRangel, FoxSDR, SDR++ and welle.io
 
+<p align="center">
+<a href="https://github.com/r0tw4n9/RSR200-Toolkit/releases/latest"><img src="https://img.shields.io/github/v/release/r0tw4n9/RSR200-Toolkit?label=download" alt="Newest version"></a>
+<a href="https://github.com/r0tw4n9/RSR200-Toolkit/releases"><img src="https://img.shields.io/github/downloads/r0tw4n9/RSR200-Toolkit/total" alt="Number of downloads"></a>
+<a href="https://github.com/r0tw4n9/RSR200-Toolkit/actions/workflows/build.yml"><img src="https://github.com/r0tw4n9/RSR200-Toolkit/actions/workflows/build.yml/badge.svg?branch=main" alt="Automatic build"></a>
+<img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-lightgrey" alt="Platforms: Windows, Linux">
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-orange" alt="License: GPL-3.0-or-later"></a>
+</p>
+
 Drivers for the Reuter RSR200(B) direct-sampling receiver, over **USB** or **LAN**, without
 Reuter's ExtIO DLL:
 
